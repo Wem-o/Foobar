@@ -1,6 +1,6 @@
 //! This module implements a searchbar widget. 
 
-use std::range::RangeInclusive;
+use std::{fmt::Debug, range::RangeInclusive};
 
 use iced::{
     Border, Color, Element, Font, Length, Padding, Pixels, Point, Rectangle, Renderer, Shadow, Size, Theme, advanced::{
@@ -11,6 +11,23 @@ use iced::advanced::graphics::text::Paragraph;
 // Trait magic
 use iced::advanced::{Renderer as _, text::Renderer as _};
 use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum Direction {
+    Left, 
+    Right
+}
+impl TryFrom<&iced::keyboard::Key> for Direction {
+    type Error = &'static str;
+    
+    fn try_from(value: &iced::keyboard::Key) -> Result<Self, Self::Error> {
+        match value {
+            iced::keyboard::Key::Named(Named::ArrowLeft) => Ok(Self::Left),
+            iced::keyboard::Key::Named(Named::ArrowRight) => Ok(Self::Right),
+            _ => Err("Failed to convert a key into direction!")
+        }
+    }
+}
 
 #[derive(Debug, Copy, Clone)]
 enum CursorState {
@@ -85,7 +102,7 @@ impl SearchbarState {
         })
     }
     
-    fn keypress(&mut self, params: &Searchbar, str: &str) {
+    pub fn keypress(&mut self, params: &Searchbar, str: &str) {
         println!("key pressed: {str}");
         
         match self.cursor_state {
@@ -102,7 +119,7 @@ impl SearchbarState {
         self.update_paragraph(params);
     }
 
-    fn backspace(&mut self, params: &Searchbar) {
+    pub fn backspace(&mut self, params: &Searchbar) {
         if self.content.is_empty() {return;}
         
         match self.cursor_state {
@@ -144,8 +161,36 @@ impl SearchbarState {
         self.update_paragraph(params);
     }
 
-    fn escape_pressed(&mut self) {
+    pub fn escape_pressed(&mut self) {
         self.cursor_state.escape_pressed();
+    }
+
+    // 'I really don't like brown foxes and red whatever, maybe rabbits'
+    pub fn move_cursor(&mut self, direction: impl TryInto<Direction, Error: Debug>) {
+        let direction: Direction = direction
+            .try_into()
+            .unwrap();
+
+        self.cursor_state = match (self.cursor_state, direction) {
+            (CursorState::Selecting(start, _, _), Direction::Left) => {
+                CursorState::AtCharacter(start)
+            }
+            (CursorState::Selecting(_, end, _), Direction::Right) => {
+                CursorState::AtCharacter(end)
+            }
+            (CursorState::AtCharacter(pos), Direction::Left) => {
+                match self.content[..pos].graphemes(true).last() {
+                    Some(grapheme) => CursorState::AtCharacter(pos - grapheme.len()),
+                    None => CursorState::AtCharacter(0)
+                }
+            }
+            (CursorState::AtCharacter(pos), Direction::Right) => {
+                match self.content[pos..].graphemes(true).next() {
+                    Some(grapheme) => CursorState::AtCharacter(pos + grapheme.len()),
+                    None => CursorState::AtCharacter(pos)
+                }
+            }
+        }
     }
 }
 
@@ -351,6 +396,8 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
         _viewport: &Rectangle,
     )
     {
+        // println!("{:#?}", event);
+        
         let state: &mut SearchbarState = tree.state.downcast_mut();
         
         if let iced::Event::Keyboard(kyb) = event 
@@ -369,6 +416,15 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                 (Key::Named(Named::Space), _) => state.keypress(self, " "),
                 (Key::Named(Named::Backspace), _) => state.backspace(self),
 
+                // Handle selection shortcuts
+                // (Key::Named(Named::ArrowLeft), _) => {
+                //     
+                // }
+
+                // Handle movement
+                (Key::Named(Named::ArrowLeft), _) => state.move_cursor(key),
+                (Key::Named(Named::ArrowRight), _) => state.move_cursor(key),
+                
                 //  Handle shortcuts with ctrl
                 (Key::Character(key), Modifiers::CTRL) => {
                     match key.as_str() {
