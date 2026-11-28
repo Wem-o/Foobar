@@ -159,7 +159,9 @@ pub struct Searchbar {
     pub font: Option<Font>,
     pub font_size: Pixels,
     pub line_height: LineHeight,
-    
+
+    pub cursor_width: f32,
+    pub cursor_height_multiplier: f32,
 
     /// The border of the bar
     pub border: Border,
@@ -294,6 +296,47 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
             color, 
             text_bounds
         );
+
+        match state.cursor_state {
+            CursorState::AtCharacter(byte_index) => {
+                // Get the grapheme index of the character offset
+                let grapheme_index = state.content[0..byte_index]
+                    .graphemes(true)
+                    .count()
+                ;
+
+                // println!("The grapheme index is {grapheme_index}");
+
+                let grapheme_position = state.paragraph
+                    .raw()
+                    .grapheme_position(0, grapheme_index)
+                    .unwrap_or(Point::ORIGIN)
+                ;
+
+                // println!("Grapheme position: {grapheme_position}");
+
+                let line_height_px: f32 = self.line_height.to_absolute(self.font_size).into();
+                let cursor_height = line_height_px * self.cursor_height_multiplier;
+                
+                let cursor_height_offset = (line_height_px - cursor_height) / 2.0; 
+                
+                let cursor = Quad {
+                    bounds: Rectangle { 
+                        x: text_origin.x + grapheme_position.x - (self.cursor_width / 2.0), 
+                        y: text_origin.y + cursor_height_offset,
+                        width: self.cursor_width,
+                        height: cursor_height
+                    },
+                    ..Default::default()
+                };
+
+                renderer.fill_quad(
+                    cursor, 
+                    Color::from_rgba8(255, 0, 0, 1.0)
+                );
+            }
+            _ => println!("You need to buy premium to be able to select shit!")
+        }
     }
 
     fn update(

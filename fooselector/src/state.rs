@@ -43,8 +43,11 @@ impl State {
             bar_color: Some(Color::WHITE),
             box_shadow: None,
 
-            padding: 0.0.into(),
-            inner_padding: 0.0.into(),
+            padding: 4.0.into(),
+            inner_padding: 5.0.into(),
+
+            cursor_width: 2.0,
+            cursor_height_multiplier: 0.8
         };
         
         return container(row![
