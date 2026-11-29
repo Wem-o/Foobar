@@ -202,7 +202,7 @@ impl SearchbarState {
     fn selection_cursor_handler(
         start: usize, end: usize, from_back: bool, 
         control: bool, shift: bool, direction: Direction,
-        content: &str,
+        offset: usize, content: &str,
     ) -> CursorState {
         let is_left = direction == Direction::Left;
         
@@ -233,8 +233,17 @@ impl SearchbarState {
                 )
             }
             (true, true) => {
+                let (content, offset) = 
+                    if !is_left && content.chars().nth(0).unwrap_or('\0') == ' '
+                    {
+                        (&content[1..], offset + 1)
+                    } else {
+                        (content, offset)
+                    };
+                
                 let new_grapheme_pos = find_fn(content, Self::CTRL_JUMP_STOPS)
-                    .unwrap_or(0);
+                    .map(|pos| if is_left {pos} else {pos + offset})
+                    .unwrap_or(if is_left {0} else {content.len() + offset});
 
                 CursorState::Selecting(
                     if is_left {new_grapheme_pos} else {start},
@@ -328,6 +337,8 @@ impl SearchbarState {
             (CursorState::Selecting(start, end, from_back), direction) => {
                 Self::selection_cursor_handler(
                     start, end, from_back, control, shift, direction,
+                    if direction == Direction::Right {self.content[..end].len()} 
+                        else {0},
                     if direction == Direction::Left {&self.content[..start]}
                         else {&self.content[end..]}
                 )
