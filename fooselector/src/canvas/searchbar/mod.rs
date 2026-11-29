@@ -103,7 +103,7 @@ impl SearchbarState {
     }
     
     pub fn keypress(&mut self, params: &Searchbar, str: &str) {
-        println!("key pressed: {str}");
+        // println!("key pressed: {str}");
         
         match self.cursor_state {
             CursorState::AtCharacter(pos) => {
@@ -165,31 +165,181 @@ impl SearchbarState {
         self.cursor_state.escape_pressed();
     }
 
-    // 'I really don't like brown foxes and red whatever, maybe rabbits'
-    pub fn move_cursor(&mut self, direction: impl TryInto<Direction, Error: Debug>) {
+    const CTRL_JUMP_STOPS: [char; 9] = [' ', '-', '—', '–', '_', ':', '=', '(', ')'];
+
+    /// A helper function for finding the next grapheme, 
+    /// and a bunch of other stuff.
+    /// 
+    /// Str is what this function operates on. If rev is true reversed. 
+    /// 
+    /// Or is returned if it cannot find next next grapheme (we're at the 
+    /// start or the end of the string)
+    /// 
+    /// If op is Some: 1. Or is returned if the next grapheme cannot be found, 
+    /// 2. if a grapheme can be found: .0 +/- grapheme_pos is perfromed. 
+    /// + if .1 is true, - otherwise
+    fn next_grapheme_or_maybe_op(str: &str, rev: bool, or: usize, op: Option<(usize, bool)>) -> usize {
+        let mut str = str.graphemes(true);
+
+        let next = if rev {
+            str.rev().next()
+        } else {
+            str.next()
+        };
+
+        match (next, op) {
+            (None, _) => or,
+            (Some(str), None) => str.len(),
+            (Some(str), Some((num, false))) => {
+                num - str.len()
+            }
+            (Some(str), Some((num, true))) => {
+                num + str.len()
+            }
+        }
+    }
+
+    fn selection_cursor_handler(
+        start: usize, end: usize, from_back: bool, 
+        control: bool, shift: bool, direction: Direction,
+        content: &str,
+    ) -> CursorState {
+        let is_left = direction == Direction::Left;
+        
+        let find_fn: fn(&str, [char; 9]) -> Option<usize> = 
+            if is_left {
+                str::find
+            } else {
+                str::rfind
+            };
+        
+        match (control, shift) {
+            (true, false) => CursorState::AtCharacter(
+                find_fn(content, Self::CTRL_JUMP_STOPS)
+                    .unwrap_or(if is_left {0} else {end})
+            ),
+            (false, true) => {
+                let new_grapheme_pos = Self::next_grapheme_or_maybe_op(
+                    content, 
+                    is_left,
+                    if is_left {0} else {end}, 
+                    if is_left {Some((start, false))} else {Some((end, true))}
+                );
+                
+                CursorState::Selecting(
+                    if is_left {new_grapheme_pos} else {start},
+                    if !is_left {new_grapheme_pos} else {end},
+                    from_back
+                )
+            }
+            (true, true) => {
+                let new_grapheme_pos = find_fn(content, Self::CTRL_JUMP_STOPS)
+                    .unwrap_or(0);
+
+                CursorState::Selecting(
+                    if is_left {new_grapheme_pos} else {start},
+                    if !is_left {new_grapheme_pos} else {end},
+                    from_back
+                )
+            },
+            (false, false) => CursorState::AtCharacter(if is_left {start} else {end})
+        }
+    }
+
+    fn normal_cursor_handler(
+       pos: usize, control: bool, shift: bool, direction: Direction, 
+       offset: usize, content: &str
+    ) -> CursorState {
+        let is_left = direction == Direction::Left;
+
+        let find_fn: fn(&str, [char; 9]) -> Option<usize> = 
+            if is_left {
+                str::rfind
+            } else {
+                str::find
+            };
+        
+        match (control, shift) {
+            (true, true) => {
+                let new_grapheme_pos = find_fn(content, Self::CTRL_JUMP_STOPS)
+                    .unwrap_or(0);
+
+                CursorState::Selecting(
+                    if is_left {new_grapheme_pos} else {pos},
+                    if !is_left {new_grapheme_pos} else {pos},
+                    is_left
+                )
+            }
+            (false, true) => {
+                let new_grapheme_pos = Self::next_grapheme_or_maybe_op(
+                    content, 
+                    is_left,
+                    if is_left {0} else {pos},
+                    Some((pos, !is_left))
+                );
+                
+                CursorState::Selecting(
+                    if is_left {new_grapheme_pos} else {pos},
+                    if !is_left {new_grapheme_pos} else {pos},
+                    is_left
+                )
+            }
+            (true, false) => {
+                let (content, offset) = 
+                    if !is_left && content.chars().nth(0).unwrap_or('\0') == ' '
+                    {
+                        (&content[1..], offset + 1)
+                    } else {
+                        (content, offset)
+                    };
+
+                CursorState::AtCharacter(                
+                    find_fn(content, Self::CTRL_JUMP_STOPS)
+                        .map(|pos| if is_left {pos} else {pos + offset})
+                        .unwrap_or(if is_left {0} else {content.len() + offset})
+                )
+            }
+            (false, false) => CursorState::AtCharacter(
+                Self::next_grapheme_or_maybe_op(
+                    content, is_left, 
+                    if is_left {0} else {pos}, 
+                    Some((pos, !is_left))
+            ))
+        }
+    }
+    
+    pub fn move_cursor(
+        &mut self, 
+        direction: impl TryInto<Direction, Error: Debug>, 
+        mods: &Modifiers
+    ) {
         let direction: Direction = direction
             .try_into()
             .unwrap();
 
+        let control = mods.control();
+        let shift = mods.shift();
+
+        // If control is pressed: skip to the next whitespace _ - EM EN 
+        // If control and shift is pressed: advance the selection to the next whitespace ...
+        // If shift is pressed: start selecting / continue selecting
+
         self.cursor_state = match (self.cursor_state, direction) {
-            (CursorState::Selecting(start, _, _), Direction::Left) => {
-                CursorState::AtCharacter(start)
+            (CursorState::Selecting(start, end, from_back), direction) => {
+                Self::selection_cursor_handler(
+                    start, end, from_back, control, shift, direction,
+                    if direction == Direction::Left {&self.content[..start]}
+                        else {&self.content[end..]}
+                )
             }
-            (CursorState::Selecting(_, end, _), Direction::Right) => {
-                CursorState::AtCharacter(end)
-            }
-            (CursorState::AtCharacter(pos), Direction::Left) => {
-                match self.content[..pos].graphemes(true).last() {
-                    Some(grapheme) => CursorState::AtCharacter(pos - grapheme.len()),
-                    None => CursorState::AtCharacter(0)
-                }
-            }
-            (CursorState::AtCharacter(pos), Direction::Right) => {
-                match self.content[pos..].graphemes(true).next() {
-                    Some(grapheme) => CursorState::AtCharacter(pos + grapheme.len()),
-                    None => CursorState::AtCharacter(pos)
-                }
-            }
+            (CursorState::AtCharacter(pos), direction) => 
+                Self::normal_cursor_handler(
+                    pos, control, shift, direction, 
+                    if direction == Direction::Right {self.content[..pos].len()} 
+                        else {0},
+                    if direction == Direction::Left {&self.content[..pos]}
+                        else {&self.content[pos..]}
+            )
         }
     }
 }
@@ -422,8 +572,8 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                 // }
 
                 // Handle movement
-                (Key::Named(Named::ArrowLeft), _) => state.move_cursor(key),
-                (Key::Named(Named::ArrowRight), _) => state.move_cursor(key),
+                (Key::Named(Named::ArrowLeft), _) => state.move_cursor(key, mods),
+                (Key::Named(Named::ArrowRight), _) => state.move_cursor(key, mods),
                 
                 //  Handle shortcuts with ctrl
                 (Key::Character(key), Modifiers::CTRL) => {
