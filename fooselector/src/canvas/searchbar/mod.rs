@@ -1,6 +1,6 @@
 //! This module implements a searchbar widget. 
 
-use std::{fmt::Debug, range::RangeInclusive};
+use std::{fmt::Debug, range::{Range, RangeInclusive}};
 
 use iced::{
     Border, Color, Element, Font, Length, Padding, Pixels, Point, Rectangle, Renderer, Shadow, Size, Theme, advanced::{
@@ -131,33 +131,21 @@ impl SearchbarState {
         match self.cursor_state {
             CursorState::AtCharacter(pos) => {
                 if pos == 0 {return;}
-                
-                let mut grapheme_bounds: Option<RangeInclusive<usize>> = None;
-                let mut grapheme_byte_position = 0_usize;
-                
-                for len in self.content
-                    .graphemes(true)
-                    .map(|grapheme| grapheme.len()) 
-                {
-                    if grapheme_byte_position == pos {break;}
 
-                    grapheme_bounds = Some(RangeInclusive 
-                        { start: grapheme_byte_position, last: grapheme_byte_position + len - 1 }
-                    );
+                match self.content[..pos].graphemes(true).last() {
+                    None => return,
+                    Some(str) => {
+                        let length = str.len();
 
-                    grapheme_byte_position += len;
+                        self.content.replace_range(
+                            Range {start: pos - 1, end: pos},
+                            ""
+                        );
+
+                        self.cursor_state = 
+                            self.cursor_state.deleting(true, length);
+                    }
                 }
-
-                let grapheme_bounds = grapheme_bounds.expect("Backspacing went wrong");
-                self.content.replace_range(
-                    grapheme_bounds,
-                    ""
-                );
-
-                self.cursor_state = self.cursor_state.deleting(
-                    true, 
-                    grapheme_bounds.last - grapheme_bounds.start + 1
-                )
             }
             CursorState::Selecting(_start, _end, _) => {
                 unimplemented!("Backspace while selecting");
@@ -668,11 +656,6 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                 (Key::Named(Named::Escape), _) => state.escape_pressed(),
                 (Key::Named(Named::Space), _) => state.keypress(self, " "),
                 (Key::Named(Named::Backspace), _) => state.backspace(self),
-
-                // Handle selection shortcuts
-                // (Key::Named(Named::ArrowLeft), _) => {
-                //     
-                // }
 
                 // Handle movement
                 (Key::Named(Named::ArrowLeft), _) => state.move_cursor(key, mods),
