@@ -199,6 +199,13 @@ impl SearchbarState {
         }
     }
 
+    fn cut_starting_space(str: &str, offset: usize, is_left: bool) -> (&str, usize) {
+        if !is_left && str.chars().nth(0).unwrap_or('\0') == ' ' 
+        {
+            (&str[1..], offset + 1)
+        } else { (str, offset) }
+    }
+    
     fn selection_cursor_handler(
         start: usize, end: usize, from_back: bool, 
         control: bool, shift: bool, direction: Direction,
@@ -208,9 +215,9 @@ impl SearchbarState {
         
         let find_fn: fn(&str, [char; 9]) -> Option<usize> = 
             if is_left {
-                str::find
-            } else {
                 str::rfind
+            } else {
+                str::find
             };
         
         match (control, shift) {
@@ -234,12 +241,7 @@ impl SearchbarState {
             }
             (true, true) => {
                 let (content, offset) = 
-                    if !is_left && content.chars().nth(0).unwrap_or('\0') == ' '
-                    {
-                        (&content[1..], offset + 1)
-                    } else {
-                        (content, offset)
-                    };
+                    Self::cut_starting_space(content, offset, is_left);
                 
                 let new_grapheme_pos = find_fn(content, Self::CTRL_JUMP_STOPS)
                     .map(|pos| if is_left {pos} else {pos + offset})
@@ -270,8 +272,12 @@ impl SearchbarState {
         
         match (control, shift) {
             (true, true) => {
+                let (content, offset) = 
+                    Self::cut_starting_space(content, offset, is_left);
+                
                 let new_grapheme_pos = find_fn(content, Self::CTRL_JUMP_STOPS)
-                    .unwrap_or(0);
+                    .map(|pos| if is_left {pos} else {pos + offset})
+                    .unwrap_or(if is_left {0} else {content.len() + offset});
 
                 CursorState::Selecting(
                     if is_left {new_grapheme_pos} else {pos},
@@ -295,12 +301,7 @@ impl SearchbarState {
             }
             (true, false) => {
                 let (content, offset) = 
-                    if !is_left && content.chars().nth(0).unwrap_or('\0') == ' '
-                    {
-                        (&content[1..], offset + 1)
-                    } else {
-                        (content, offset)
-                    };
+                    Self::cut_starting_space(content, offset, is_left);
 
                 CursorState::AtCharacter(                
                     find_fn(content, Self::CTRL_JUMP_STOPS)
@@ -541,7 +542,44 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                     Color::from_rgba8(255, 0, 0, 1.0)
                 );
             }
-            _ => println!("You need to buy premium to be able to select shit!")
+            CursorState::Selecting(start, end, from_back) => {
+                let content: &str = &state.content;
+                
+                let start_grapheme_position = state.paragraph
+                    .raw()
+                    .grapheme_position(0, content[0..start].graphemes(true).count())
+                    .unwrap_or(Point::ORIGIN);
+                
+                let end_grapheme_position = state.paragraph
+                    .raw()
+                    .grapheme_position(0, content[0..end].graphemes(true).count())
+                    .unwrap_or(Point::ORIGIN);
+
+                let line_height_px: f32 = self.line_height.to_absolute(self.font_size).into();
+                let cursor_height = line_height_px * self.cursor_height_multiplier;
+                let cursor_height_offset = (line_height_px - cursor_height) / 2.0; 
+                
+                let cursor_pos = Point::new(
+                    start_grapheme_position.x + text_origin.x - (self.cursor_width / 2.0),
+                    text_origin.y + cursor_height_offset
+                );
+
+                // Draw selection trail first
+                let trail = Quad {
+                    bounds: Rectangle {
+                        x: cursor_pos.x,
+                        y: cursor_pos.y,
+                        width: end_grapheme_position.x - start_grapheme_position.x,
+                        height: cursor_height
+                    },
+                    ..Default::default()
+                };
+
+                renderer.fill_quad(
+                    trail,
+                    Color::from_rgba8(255, 0, 0, 1.0)
+                );
+            }
         }
     }
 
