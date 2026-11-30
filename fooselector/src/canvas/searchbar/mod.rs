@@ -125,11 +125,11 @@ impl SearchbarState {
         self.update_paragraph(params);
     }
 
-    pub fn backspace(&mut self, params: &Searchbar) {
+    pub fn delete(&mut self, params: &Searchbar, is_backspace: bool) {
         if self.content.is_empty() {return;}
         
-        match self.cursor_state {
-            CursorState::AtCharacter(pos) => {
+        match (self.cursor_state, is_backspace) {
+            (CursorState::AtCharacter(pos), true) => {
                 if pos == 0 {return;}
 
                 match self.content[..pos].graphemes(true).last() {
@@ -137,18 +137,25 @@ impl SearchbarState {
                     Some(str) => {
                         let length = str.len();
 
-                        self.content.replace_range(
-                            Range {start: pos - 1, end: pos},
-                            ""
-                        );
-
+                        self.content.replace_range((pos - 1) .. pos, "");
                         self.cursor_state = 
                             self.cursor_state.deleting(true, length);
                     }
                 }
             }
-            CursorState::Selecting(_start, _end, _) => {
-                unimplemented!("Backspace while selecting");
+            (CursorState::AtCharacter(pos), false) => {
+                if pos == self.content.len() {return;}
+
+                match self.content[pos..].graphemes(true).next() {
+                    None => return,
+                    Some(str) => self.content
+                        .replace_range(pos..pos + str.len(), "")
+                }
+            }
+            (CursorState::Selecting(start, end, _), _) => {
+                self.content.replace_range(start..end, "");
+
+                self.cursor_state = CursorState::AtCharacter(start);
             }
         }
 
@@ -655,7 +662,8 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                 // TODO! Close the whole app if esc is spammed
                 (Key::Named(Named::Escape), _) => state.escape_pressed(),
                 (Key::Named(Named::Space), _) => state.keypress(self, " "),
-                (Key::Named(Named::Backspace), _) => state.backspace(self),
+                (Key::Named(Named::Backspace), _) => state.delete(self, true),
+                (Key::Named(Named::Delete), _) => state.delete(self, false),
 
                 // Handle movement
                 (Key::Named(Named::ArrowLeft), _) => state.move_cursor(key, mods),
