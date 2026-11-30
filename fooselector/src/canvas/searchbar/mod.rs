@@ -44,6 +44,12 @@ impl Default for CursorState {
     }
 }
 impl CursorState {
+    pub fn validate(self) -> Self {
+        if let Self::Selecting(start, end, _) = self && start >= end {
+            Self::AtCharacter(end)
+        } else { self }
+    }
+    
     pub fn character_entered(&self, length: usize) -> Self {
         match self {
             Self::AtCharacter(position) => Self::AtCharacter(position + length),
@@ -178,7 +184,9 @@ impl SearchbarState {
     /// If op is Some: 1. Or is returned if the next grapheme cannot be found, 
     /// 2. if a grapheme can be found: .0 +/- grapheme_pos is perfromed. 
     /// + if .1 is true, - otherwise
-    fn next_grapheme_or_maybe_op(str: &str, rev: bool, or: usize, op: Option<(usize, bool)>) -> usize {
+    fn next_grapheme_or_maybe_op(
+        str: &str, rev: bool, or: usize, op: Option<(usize, bool)>
+    ) -> usize {
         let mut str = str.graphemes(true);
 
         let next = if rev {
@@ -209,18 +217,29 @@ impl SearchbarState {
     fn selection_cursor_handler(
         start: usize, end: usize, from_back: bool, 
         control: bool, shift: bool, direction: Direction,
-        offset: usize, content: &str,
+        content: &str,
     ) -> CursorState {
         let is_left = direction == Direction::Left;
+
+        // !from_back && is_left => rfind, subtract from the back
+        let offset = 
+            if !is_left && from_back {content[..start].len()}
+            else if !is_left {content[..end].len()}
+            else {0}
+        ;
+        
+        let content: &str =
+            if !is_left && from_back {&content[start..]}
+            else if !is_left {&content[end..]}
+            else if is_left && from_back {&content[..start]}
+            else {&content[..end]}
+        ;
+
         
         let find_fn: fn(&str, [char; 9]) -> Option<usize> = 
-            if is_left {
-                str::rfind
-            } else {
-                str::find
-            };
+            if is_left { str::rfind } else { str::find };
         
-        match (control, shift) {
+        CursorState::validate(match (control, shift) {
             (true, false) => CursorState::AtCharacter(
                 find_fn(content, Self::CTRL_JUMP_STOPS)
                     .unwrap_or(if is_left {0} else {end})
@@ -228,33 +247,72 @@ impl SearchbarState {
             (false, true) => {
                 let new_grapheme_pos = Self::next_grapheme_or_maybe_op(
                     content, 
-                    is_left,
+                    !is_left,
                     if is_left {0} else {end}, 
-                    if is_left {Some((start, false))} else {Some((end, true))}
+                    match (is_left, from_back) {
+                        // Left, from back => add 1 to the start of the selection 
+                        (true, true) => Some((start, false)),
+                        // Left, going forawrd => remove 1 from the end of the selection
+                        (true, false) => Some((end, false)),
+                        // Right, from back => remove 1 from the start
+                        (false, true) => Some((start, true)),
+                        // Right, going forward => Add one to end
+                        (false, false) => Some((end, true))
+                    }
                 );
+
+                // println!("New grapheme pos is: {new_grapheme_pos}, start: {start}, end: {end}, from back {from_back}");
+
+                let (start, end) = match (is_left, from_back) {
+                    // Left, from back => add 1 to the start of the selection 
+                    (true, true) => (new_grapheme_pos, end),
+                    // Right, from back => remove 1 from the start
+                    (false, true) => (new_grapheme_pos, end),
+                    
+                    // Left, going forawrd => remove 1 from the end of the selection
+                    (true, false) => (start, new_grapheme_pos),
+                    // Right, going forward => Add one to end
+                    (false, false) => (start, new_grapheme_pos)
+                };
                 
                 CursorState::Selecting(
-                    if is_left {new_grapheme_pos} else {start},
-                    if !is_left {new_grapheme_pos} else {end},
+                    start,
+                    end,
                     from_back
                 )
             }
             (true, true) => {
                 let (content, offset) = 
                     Self::cut_starting_space(content, offset, is_left);
+
+                // println!("SHIFT + CTRL pressed. Start: {start}, end: {end}, from_back: {from_back}, Offset: {offset}, \'{content}\'");
                 
                 let new_grapheme_pos = find_fn(content, Self::CTRL_JUMP_STOPS)
-                    .map(|pos| if is_left {pos} else {pos + offset})
+                    .map(|pos| if !is_left {pos + offset} else { pos })
                     .unwrap_or(if is_left {0} else {content.len() + offset});
 
+                // println!("\tGrapheme position {new_grapheme_pos}");
+
+                let (start, end) = match (is_left, from_back) {
+                    // Left, from back => add 1 to the start of the selection 
+                    (true, true) => (new_grapheme_pos, end),
+                    // Right, going forward => Add one to end
+                    (false, false) => (start, new_grapheme_pos),
+                        
+                    // Left, going forawrd => remove 1 from the end of the selection
+                    (true, false) => (start, new_grapheme_pos),
+                    // Right, from back => remove 1 from the start
+                    (false, true) => (new_grapheme_pos, end)
+                };
+
                 CursorState::Selecting(
-                    if is_left {new_grapheme_pos} else {start},
-                    if !is_left {new_grapheme_pos} else {end},
+                    start, 
+                    end,
                     from_back
                 )
             },
             (false, false) => CursorState::AtCharacter(if is_left {start} else {end})
-        }
+        })
     }
 
     fn normal_cursor_handler(
@@ -270,7 +328,7 @@ impl SearchbarState {
                 str::find
             };
         
-        match (control, shift) {
+            CursorState::validate(match (control, shift) {
             (true, true) => {
                 let (content, offset) = 
                     Self::cut_starting_space(content, offset, is_left);
@@ -315,7 +373,7 @@ impl SearchbarState {
                     if is_left {0} else {pos}, 
                     Some((pos, !is_left))
             ))
-        }
+        })
     }
     
     pub fn move_cursor(
@@ -337,11 +395,7 @@ impl SearchbarState {
         self.cursor_state = match (self.cursor_state, direction) {
             (CursorState::Selecting(start, end, from_back), direction) => {
                 Self::selection_cursor_handler(
-                    start, end, from_back, control, shift, direction,
-                    if direction == Direction::Right {self.content[..end].len()} 
-                        else {0},
-                    if direction == Direction::Left {&self.content[..start]}
-                        else {&self.content[end..]}
+                    start, end, from_back, control, shift, direction, &self.content
                 )
             }
             (CursorState::AtCharacter(pos), direction) => 
@@ -637,7 +691,7 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                 _ => {}
             }
 
-            println!("The cursor is: {:?} editor buffer is: {}", state.cursor_state, state.content);
+            // println!("The cursor is: {:?} editor buffer is: {}", state.cursor_state, state.content);
             shell.request_redraw();
         }
     }
