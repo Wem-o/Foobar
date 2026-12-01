@@ -39,6 +39,9 @@ impl State {
             font_size: 30.into(),
             line_height: 1.35.into(),
 
+            cursor_color: None,
+            cursor_selection_tail_color: None,
+
             border: iced::Border { color: Color::from_rgb8(136, 57, 239), width: 1.0, radius: 10.0.into() },
             bar_color: Some(Color::WHITE),
             box_shadow: None,

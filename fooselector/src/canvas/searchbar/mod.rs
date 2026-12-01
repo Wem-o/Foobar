@@ -416,6 +416,9 @@ pub struct Searchbar {
     pub font_size: Pixels,
     pub line_height: LineHeight,
 
+    pub cursor_color: Option<Color>,
+    pub cursor_selection_tail_color: Option<Color>,
+
     pub cursor_width: f32,
     pub cursor_height_multiplier: f32,
 
@@ -588,7 +591,7 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
 
                 renderer.fill_quad(
                     cursor, 
-                    Color::from_rgba8(255, 0, 0, 1.0)
+                    self.cursor_color.unwrap_or(theme.palette().primary)
                 );
             }
             CursorState::Selecting(start, end, from_back) => {
@@ -623,10 +626,30 @@ impl<Message> iced::advanced::Widget<Message, Theme, Renderer> for Searchbar
                     },
                     ..Default::default()
                 };
-
+                
                 renderer.fill_quad(
                     trail,
-                    Color::from_rgba8(255, 0, 0, 1.0)
+                    self.cursor_selection_tail_color
+                        .unwrap_or(theme.palette().primary.scale_alpha(0.7))
+                );
+
+                // Draw the cursor
+                let cursor = Quad {
+                    bounds: Rectangle { 
+                        x: text_origin.x 
+                            + if from_back {start_grapheme_position.x} else {end_grapheme_position.x} 
+                            - (self.cursor_width / 2.0)
+                            , 
+                        y: text_origin.y + cursor_height_offset,
+                        width: self.cursor_width,
+                        height: cursor_height
+                    },
+                    ..Default::default()
+                };
+
+                renderer.fill_quad(
+                    cursor, 
+                    self.cursor_color.unwrap_or(theme.palette().primary)
                 );
             }
         }
